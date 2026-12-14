@@ -43,3 +43,13 @@ def test_session_status_and_persistence(tmp_path):
     again = Trace(str(tmp_path / "t.db"))  # reopen the same file
     assert len(again.steps(s)) == 1
     assert again.db.execute("SELECT status FROM sessions WHERE id = ?", (s,)).fetchone()[0] == "failed"
+
+
+def test_get_session_and_latest_session_id(tmp_path):
+    t = Trace(str(tmp_path / "t.db"))
+    assert t.latest_session_id() is None
+    a = t.start_session("first", "big", "small")
+    b = t.start_session("second", "big", "small")
+    assert t.latest_session_id() == b
+    assert t.get_session(a)["task"] == "first"
+    assert t.get_session(999) is None

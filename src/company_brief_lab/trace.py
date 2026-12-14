@@ -65,6 +65,12 @@ class Trace:
         self.db.commit()
         return self.db.execute("SELECT step_no FROM steps WHERE id = ?", (cur.lastrowid,)).fetchone()[0]
 
+    def get_session(self, session_id: int) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+
+    def latest_session_id(self) -> int | None:
+        return self.db.execute("SELECT MAX(id) FROM sessions").fetchone()[0]
+
     def steps(self, session_id: int) -> list[sqlite3.Row]:
         return self.db.execute(
             "SELECT * FROM steps WHERE session_id = ? ORDER BY step_no", (session_id,)
