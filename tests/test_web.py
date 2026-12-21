@@ -117,7 +117,7 @@ def test_ddgs_rate_limit_becomes_a_transient_error(monkeypatch):
             raise Rate("202")
 
     pkg = types.ModuleType("ddgs"); pkg.DDGS = FakeDDGS
-    exc = types.ModuleType("ddgs.exceptions"); exc.RatelimitException = Rate; exc.TimeoutException = Timeout
+    exc = types.ModuleType("ddgs.exceptions"); exc.RatelimitException = Rate; exc.TimeoutException = Timeout; exc.DDGSException = RuntimeError
     monkeypatch.setitem(sys.modules, "ddgs", pkg)
     monkeypatch.setitem(sys.modules, "ddgs.exceptions", exc)
     with pytest.raises(TransientToolError):
@@ -130,7 +130,46 @@ def test_ddgs_results_are_renamed(monkeypatch):
             return [{"title": "T", "href": "https://x.example", "body": "B"}]
 
     pkg = types.ModuleType("ddgs"); pkg.DDGS = FakeDDGS
-    exc = types.ModuleType("ddgs.exceptions"); exc.RatelimitException = KeyError; exc.TimeoutException = IndexError
+    exc = types.ModuleType("ddgs.exceptions"); exc.RatelimitException = KeyError; exc.TimeoutException = IndexError; exc.DDGSException = RuntimeError
     monkeypatch.setitem(sys.modules, "ddgs", pkg)
     monkeypatch.setitem(sys.modules, "ddgs.exceptions", exc)
     assert ddgs_search("acme") == [{"title": "T", "url": "https://x.example", "snippet": "B"}]
+
+
+def _fake_ddgs(monkeypatch, text_fn):
+    class FakeDDGS:
+        def text(self, query, max_results):
+            return text_fn()
+    pkg = types.ModuleType("ddgs"); pkg.DDGS = FakeDDGS
+    exc = types.ModuleType("ddgs.exceptions")
+    exc.RatelimitException = KeyError; exc.TimeoutException = IndexError; exc.DDGSException = RuntimeError
+    monkeypatch.setitem(sys.modules, "ddgs", pkg)
+    monkeypatch.setitem(sys.modules, "ddgs.exceptions", exc)
+
+
+def test_ddgs_no_results_is_an_empty_list_not_an_error(monkeypatch):
+    def nothing():
+        raise RuntimeError("No results found.")
+    _fake_ddgs(monkeypatch, nothing)
+    assert ddgs_search("acme") == []
+
+
+def test_other_ddgs_errors_still_raise(monkeypatch):
+    def broken():
+        raise RuntimeError("engine exploded")
+    _fake_ddgs(monkeypatch, broken)
+    with pytest.raises(RuntimeError):
+        ddgs_search("acme")
+
+
+def test_relative_links_are_not_results():
+    def fake(query, n):
+        return [{"title": "Redirect", "url": "/go/v1/abc", "snippet": "x"},
+                {"title": "Real", "url": "https://real.example/page", "snippet": "y"}]
+    async def go():
+        w = WebTools(search_fn=fake, client=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200))))
+        out = await w.web_search("acme")
+        return w, out
+    w, out = run(go())
+    assert "/go/v1/abc" not in out and "https://real.example/page" in out
+    assert w.seen == {"https://real.example/page"}

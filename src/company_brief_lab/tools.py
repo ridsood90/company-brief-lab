@@ -42,13 +42,43 @@ FETCH_PAGE = {
     },
 }
 
-TOOL_DEFS = [WEB_SEARCH, FETCH_PAGE]
-_SCHEMAS = {t["function"]["name"]: t["function"]["parameters"] for t in TOOL_DEFS}
+RUN_SUBAGENT = {
+    "type": "function",
+    "function": {
+        "name": "run_subagent",
+        "description": (
+            "Start a research sub-agent on one question and wait for its findings. The sub-agent can search "
+            "the web and read pages, and knows nothing except the question, so name the company and say "
+            "exactly what to find. Several calls in one reply run at the same time, so start all your "
+            "sub-agents in the same reply. Returns findings, each with a source URL and a quote."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string",
+                             "description": "A specific question that names the company, for example "
+                                            "'Which engineering roles is Acme Robotics hiring for, and what do they require?'"},
+            },
+            "required": ["question"],
+        },
+    },
+}
+
+TOOL_DEFS = [WEB_SEARCH, FETCH_PAGE]       # what a sub-agent can use
+LEAD_TOOL_DEFS = [RUN_SUBAGENT]            # what the lead can use: it does not search itself
 
 
-def validate_call(name: str, arguments: dict) -> list[str]:
-    """Problems with one tool call, as short texts. Empty list = the call is well formed."""
-    schema = _SCHEMAS.get(name)
+def _schemas(defs):
+    return {t["function"]["name"]: t["function"]["parameters"] for t in defs}
+
+
+_SCHEMAS = _schemas(TOOL_DEFS)
+
+
+def validate_call(name: str, arguments: dict, defs: list | None = None) -> list[str]:
+    """Problems with one tool call, as short texts. Empty list = the call is well formed.
+    defs is the list of tool definitions the agent was given (default: the sub-agent tools)."""
+    schema = (_schemas(defs) if defs else _SCHEMAS).get(name)
     if schema is None:
         return [f"unknown tool {name!r}"]
     props = schema["properties"]

@@ -23,11 +23,15 @@ USER_AGENT = "company-brief-lab/0.1 (personal research project; {contact})"
 def ddgs_search(query: str, n: int = MAX_RESULTS) -> list[dict]:
     """Search DuckDuckGo. Returns [{"title", "url", "snippet"}]. Slow and blocking: run it in a thread."""
     from ddgs import DDGS
-    from ddgs.exceptions import RatelimitException, TimeoutException
+    from ddgs.exceptions import DDGSException, RatelimitException, TimeoutException
     try:
         rows = DDGS().text(query, max_results=n)
     except (RatelimitException, TimeoutException) as e:
         raise TransientToolError(f"search is rate limited or timed out ({type(e).__name__})") from e
+    except DDGSException as e:
+        if "no results" in str(e).lower():     # "nothing found" is an answer, not a failure
+            return []
+        raise
     return [{"title": r.get("title", ""), "url": r.get("href", ""), "snippet": r.get("body", "")} for r in rows]
 
 
@@ -51,11 +55,15 @@ class WebTools:
         return self
 
     async def __aexit__(self, *exc):
+        await self.aclose()
+
+    async def aclose(self):
         await self.client.aclose()
 
     async def web_search(self, query: str) -> str:
         rows = await asyncio.to_thread(self.search_fn, query, MAX_RESULTS)
-        rows = [r for r in rows if r.get("url")][:MAX_RESULTS]
+        # Some engines return relative redirect links. They cannot be fetched, so they are not results.
+        rows = [r for r in rows if r.get("url", "").startswith(("http://", "https://"))][:MAX_RESULTS]
         if not rows:
             return "No results."
         for r in rows:

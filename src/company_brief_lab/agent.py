@@ -44,10 +44,11 @@ def system_prompt(today: str | None = None) -> str:
     return RULES.format(today=today or datetime.date.today().isoformat())
 
 
-async def call_tool(tools: dict, name: str, arguments: dict, retries: int = 2, backoff_s: float = 0.5) -> str:
+async def call_tool(tools: dict, name: str, arguments: dict, retries: int = 2, backoff_s: float = 0.5,
+                    defs: list | None = None) -> str:
     """Run one tool call. Never raises: a failure comes back as text starting with ERROR,
     so the model can read it and adapt."""
-    problems = validate_call(name, arguments)
+    problems = validate_call(name, arguments, defs)
     if problems:
         return "ERROR: " + "; ".join(problems) + ". Fix the call and try again."
     if name not in tools:
@@ -63,9 +64,9 @@ async def call_tool(tools: dict, name: str, arguments: dict, retries: int = 2, b
             return f"ERROR: {name} failed: {type(e).__name__}: {e}"
 
 
-async def _timed(tools, call):
+async def _timed(tools, call, defs):
     start = time.perf_counter()
-    result = await call_tool(tools, call["name"], call["arguments"])
+    result = await call_tool(tools, call["name"], call["arguments"], defs=defs)
     return result, time.perf_counter() - start
 
 
@@ -76,17 +77,18 @@ def _log(trace, session_id, agent, kind, content, tokens=0, seconds=0.0):
 
 async def run_agent(llm, model: str, task: str, tools: dict, trace=None, session_id=None,
                     agent: str = "agent", max_rounds: int = 8, today: str | None = None,
-                    system: str | None = None) -> AgentResult:
+                    system: str | None = None, tool_defs: list = TOOL_DEFS) -> AgentResult:
     """Work on one task until the model answers in plain text or max_rounds is reached.
 
-    tools maps a tool name to an async function. Every step is written to the trace store when given.
+    tools maps a tool name to an async function, and tool_defs describes them to the model.
+    Every step is written to the trace store when given.
     """
     messages = [{"role": "system", "content": system or system_prompt(today)},
                 {"role": "user", "content": task}]
     tokens = 0
     for round_no in range(1, max_rounds + 1):
         start = time.perf_counter()
-        reply = await llm.chat(model, messages, TOOL_DEFS)
+        reply = await llm.chat(model, messages, tool_defs)
         seconds = time.perf_counter() - start
         tokens += reply.tokens
 
@@ -106,7 +108,7 @@ async def run_agent(llm, model: str, task: str, tools: dict, trace=None, session
         messages.append({"role": "assistant", "content": reply.text,
                          "tool_calls": [{"function": c} for c in reply.tool_calls]})
         # Several calls in one reply run at the same time: the round takes as long as the slowest.
-        outcomes = await asyncio.gather(*[_timed(tools, c) for c in reply.tool_calls])
+        outcomes = await asyncio.gather(*[_timed(tools, c, tool_defs) for c in reply.tool_calls])
         for call, (result, took) in zip(reply.tool_calls, outcomes):
             _log(trace, session_id, agent, "tool_result", result, 0, took)
             messages.append({"role": "tool", "tool_name": call["name"], "content": result})

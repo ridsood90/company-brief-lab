@@ -35,6 +35,23 @@ def flags(step) -> list[str]:
     return []
 
 
+def round_numbers(steps) -> list:
+    """The round of each step: how many times that agent has asked the model so far.
+    A new round starts at a model reply or tool call that follows a tool result (or comes first).
+    Tool results belong to the round that asked for them, so they get None."""
+    last_kind, count, out = {}, {}, []
+    for s in steps:
+        agent, kind = s["agent"], s["kind"]
+        if kind == "tool_result":
+            out.append(None)
+        else:
+            if last_kind.get(agent) in (None, "tool_result"):
+                count[agent] = count.get(agent, 0) + 1
+            out.append(count[agent])
+        last_kind[agent] = kind
+    return out
+
+
 def flagged_steps(steps) -> list:
     return [s for s in steps if flags(s)]
 
@@ -59,6 +76,8 @@ h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 8px}
 .card{background:var(--surface-1);border:1px solid var(--grid);border-radius:10px;padding:16px 18px;margin:16px 0}
 .totals{display:flex;flex-wrap:wrap;gap:6px 28px;font-size:14px}.totals b{font-variant-numeric:tabular-nums}
 table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+table.tl{table-layout:fixed}.tl td{overflow-wrap:anywhere}.tl td.key{white-space:normal}
+.tl summary{overflow-wrap:anywhere}.card{overflow-x:auto}
 th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--grid);vertical-align:top}
 th{color:var(--text-secondary);font-weight:600}td.num,th.num{text-align:right;white-space:nowrap}
 .key{white-space:nowrap}.key i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
@@ -83,12 +102,13 @@ def _content_cell(text: str) -> str:
     return f"<details><summary>{esc(text[:SNIPPET].replace(chr(10), ' '))}…</summary><pre>{esc(text)}</pre></details>"
 
 
-def _row(step, colour) -> str:
+def _row(step, colour, round_no) -> str:
     found = flags(step)
     warn = "".join(f'<div class="flag">⚠ {esc(f)}</div>' for f in found)
     return (
         f'<tr class="{"flagged" if found else ""}"><td class="num">{step["step_no"]}</td>'
         f'<td class="key"><i style="background:{colour[step["agent"]]}"></i>{esc(step["agent"])}</td>'
+        f'<td class="num">{"" if round_no is None else round_no}</td>'
         f'<td>{esc(KIND_LABEL.get(step["kind"], step["kind"]))}</td>'
         f'<td>{_content_cell(step["content"])}{warn}</td>'
         f'<td class="num">{step["tokens"]:,}</td><td class="num">{step["seconds"]:.1f}</td></tr>'
@@ -109,8 +129,12 @@ def build_html(trace, session_id: int) -> str:
         f'<td class="num">{v["steps"]}</td><td class="num">{v["tool_calls"]}</td><td class="num">{v["tokens"]:,}</td></tr>'
         for a, v in sorted(summary["agents"].items(), key=lambda kv: (kv[0] != "lead", kv[0]))
     )
-    timeline = "".join(_row(s, colour) for s in steps) or '<tr><td colspan="6">No steps recorded yet.</td></tr>'
+    timeline = "".join(_row(s, colour, r) for s, r in zip(steps, round_numbers(steps))) \
+        or '<tr><td colspan="7">No steps recorded yet.</td></tr>'
     n_flagged = len(flagged_steps(steps))
+    timing = f'<span><b>{summary["seconds"]}</b> seconds of agent time (agents overlap)</span>'
+    if summary["elapsed"] is not None:
+        timing = f'<span><b>{summary["elapsed"]}</b> seconds elapsed</span>' + timing
 
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -120,12 +144,13 @@ def build_html(trace, session_id: int) -> str:
 Status: {esc(session["status"])}. Started {esc(started)}.</p>
 <div class="card"><div class="totals"><span><b>{summary["steps"]}</b> steps</span>
 <span><b>{summary["tool_calls"]}</b> tool calls</span><span><b>{summary["tokens"]:,}</b> tokens</span>
-<span><b>{summary["seconds"]}</b> seconds</span><span><b>{n_flagged}</b> flagged steps</span></div></div>
+{timing}<span><b>{n_flagged}</b> flagged steps</span></div></div>
 <div class="card"><h2>Agents</h2><table><thead><tr><th>Agent</th><th class="num">Steps</th>
 <th class="num">Tool calls</th><th class="num">Tokens</th></tr></thead><tbody>{agent_rows}</tbody></table></div>
-<div class="card"><h2>Timeline</h2><table><thead><tr><th class="num">#</th><th>Agent</th><th>Kind</th>
+<div class="card"><h2>Timeline</h2><table class="tl"><colgroup><col style="width:44px"><col style="width:112px">
+<col style="width:60px"><col style="width:84px"><col><col style="width:80px"><col style="width:64px"></colgroup><thead><tr><th class="num">#</th><th>Agent</th><th class="num">Round</th><th>Kind</th>
 <th>Content</th><th class="num">Tokens</th><th class="num">Sec</th></tr></thead><tbody>{timeline}</tbody></table>
 <p class="note">Flags: a search query longer than {MAX_QUERY_WORDS} words, an empty tool result, or a tool result that starts with ERROR.
-Click a long step to open it.</p></div>
+A round is one call to the model; its tool results are listed under it. Click a long step to open it.</p></div>
 </main></body></html>
 """

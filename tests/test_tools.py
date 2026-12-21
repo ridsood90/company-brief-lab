@@ -19,3 +19,10 @@ def test_every_tool_has_a_description_and_required_arguments_that_exist():
         fn = tool["function"]
         assert len(fn["description"]) > 40
         assert set(fn["parameters"]["required"]) <= set(fn["parameters"]["properties"])
+
+
+def test_validate_call_checks_against_the_tools_the_agent_was_given():
+    from company_brief_lab.tools import LEAD_TOOL_DEFS
+    assert validate_call("run_subagent", {"question": "q"}, LEAD_TOOL_DEFS) == []
+    assert validate_call("web_search", {"query": "q"}, LEAD_TOOL_DEFS) == ["unknown tool 'web_search'"]
+    assert validate_call("run_subagent", {"question": "q"}) == ["unknown tool 'run_subagent'"]   # default = sub-agent tools

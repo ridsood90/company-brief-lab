@@ -5,7 +5,7 @@ what its engineering team works on, which roles are open and what they ask for.
 A lead agent plans, sub-agents search in parallel, and a citation check makes sure every claim
 traces back to a quote in a fetched page. Local models through Ollama, no API keys.
 
-Built step by step. Status: step 4b of 8.
+Built step by step. Status: step 5 of 8.
 
 ## Built so far
 
@@ -39,6 +39,16 @@ Built step by step. Status: step 4b of 8.
   the model is installed in Ollama, it answers, a web search returns results, and the first result
   can be fetched. Each line says what it found, and a failed check says how to fix it.
 
+- `lead.py` and `scripts/brief.py`: the lead agent and its sub-agents. The lead is the same agent loop, and
+  its only tool is `run_subagent(question)`. A sub-agent is another loop with the web tools, started
+  with one narrow question. Several `run_subagent` calls in one reply run at the same time. The limits
+  are in code: at most 5 sub-agents per company, at most 3 running at once, a round cap for each agent.
+  A sub-agent must fetch a page before stating a fact and finishes with findings: fact, URL, quote.
+  The lead cannot search; it writes the brief from the findings only. Companies are entered by the user
+  and done one after another, each in its own session, and each brief is saved under `briefs/`.
+- The viewer now has a Round column: how many times that agent has asked the model. A tool result
+  belongs to the round that asked for it.
+
 Conventions the rest of the code relies on: a `tool_call` step stores JSON with `name` and
 `arguments`, and a tool that fails returns text starting with `ERROR`.
 
@@ -68,11 +78,48 @@ PYTHONPATH=src python scripts/demo_agent.py "What does the Python Software Found
 
 Optional: `export BRIEF_LAB_CONTACT=you@example.com` puts a contact in the User-Agent, which some sites like.
 
+## Write a brief
+
+```bash
+PYTHONPATH=src python scripts/brief.py                      # asks which companies
+PYTHONPATH=src python scripts/brief.py "Company A" "Company B"
+PYTHONPATH=src python scripts/view.py briefs.db --session <id>
+```
+
+A company takes several minutes: every model call takes seconds, and parallel sub-agents share one model.
+The citations in a brief are not checked yet (step 7), so treat a fact as unverified until they are.
+
+## How it fits together
+
+Dashed boxes are planned.
+
+```mermaid
+flowchart TD
+    you(["You: company names"]) --> entry["scripts/brief.py"]
+    entry --> lead["Lead agent"]
+    lead -->|"run_subagent, several at once"| sub["Sub-agents"]
+    sub -->|"findings"| lead
+    sub --> tools["web_search, fetch_page"]
+    tools --> web[("Web")]
+    lead --> llm["LLM client"]
+    sub --> llm
+    llm --> ollama[("Ollama")]
+    lead --> brief["One-page brief"]
+    lead --> db[("briefs.db")]
+    sub --> db
+    db --> viewer["Viewer"]
+    lead <--> plan["plan.md (step 6)"]
+    sub --> checker["Citation checker (step 7)"]
+    checker --> plan
+    db --> eval["Eval (step 8)"]
+    classDef planned stroke-dasharray: 4 3
+    class plan,checker,eval planned
+```
+
 ## Planned
 
 | Step | What |
 |---|---|
-| 5 | Lead agent and sub-agents in parallel; the companies are entered by the user |
 | 6 | Memory: `plan.md`, a checklist of facts per company, checkpoints in SQLite |
 | 7 | Citation checker: a claim passes only if its quote is found in the fetched page |
 | 8 | Eval: one agent against lead plus sub-agents, same token budget |
