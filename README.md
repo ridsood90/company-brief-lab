@@ -5,7 +5,7 @@ what its engineering team works on, which roles are open and what they ask for.
 A lead agent plans, sub-agents search in parallel, and a citation check makes sure every claim
 traces back to a quote in a fetched page. Local models through Ollama, no API keys.
 
-Built step by step. Status: step 4 of 8.
+Built step by step. Status: step 4b of 8.
 
 ## Built so far
 
@@ -30,6 +30,15 @@ Built step by step. Status: step 4 of 8.
   A tool that fails temporarily is retried, any other failure comes back as text starting with `ERROR`
   so the model can adapt. Today's date is in the system prompt. Every step goes to the trace store.
 
+- `web.py`: the real web tools. `web_search` uses the `ddgs` package, which asks several free search engines (DuckDuckGo, Brave and others) with no key. `fetch_page`
+  downloads a page and keeps its main text, cut to 3,000 characters with a note when it is longer.
+  Each agent has its own `WebTools`, and `fetch_page` only accepts a URL that one of that agent's
+  searches returned, so a model cannot invent or guess a URL, whichever model runs. Rate limits and
+  timeouts are raised as temporary errors, so the loop retries them.
+- `readiness.py` and `scripts/check.py`: a check before a real run. It tests four things in order:
+  the model is installed in Ollama, it answers, a web search returns results, and the first result
+  can be fetched. Each line says what it found, and a failed check says how to fix it.
+
 Conventions the rest of the code relies on: a `tool_call` step stores JSON with `name` and
 `arguments`, and a tool that fails returns text starting with `ERROR`.
 
@@ -49,11 +58,20 @@ PYTHONPATH=src python scripts/demo_agent.py            # uses qwen3:8b through O
 PYTHONPATH=src python scripts/view.py briefs.db        # open the newest session
 ```
 
+## Check that everything works, then run on the real web
+
+```bash
+pip install -r requirements.txt
+PYTHONPATH=src python scripts/check.py                  # four checks, prints READY or NOT READY
+PYTHONPATH=src python scripts/demo_agent.py "What does the Python Software Foundation do?" --web
+```
+
+Optional: `export BRIEF_LAB_CONTACT=you@example.com` puts a contact in the User-Agent, which some sites like.
+
 ## Planned
 
 | Step | What |
 |---|---|
-| 4b | Real web tools and a startup check that the model and search work |
 | 5 | Lead agent and sub-agents in parallel; the companies are entered by the user |
 | 6 | Memory: `plan.md`, a checklist of facts per company, checkpoints in SQLite |
 | 7 | Citation checker: a claim passes only if its quote is found in the fetched page |
