@@ -5,7 +5,7 @@ what its engineering team works on, which roles are open and what they ask for.
 A lead agent plans, sub-agents search in parallel, and a citation check makes sure every claim
 traces back to a quote in a fetched page. Local models through Ollama, no API keys.
 
-Built step by step. Status: step 3 of 8.
+Built step by step. Status: step 4 of 8.
 
 ## Built so far
 
@@ -24,6 +24,12 @@ Built step by step. Status: step 3 of 8.
   the exact URL it was given, stops when it has the answer, adapts after an error, makes two searches
   in one reply, does not invent a URL, does not call a tool when none is needed.
 
+- `agent.py`: one agent as a loop. It asks the model, runs the tools the model asks for (several in
+  one reply run at the same time), adds the results to the conversation, and repeats until the model
+  answers in plain text or the step limit is reached. A bad call is not run and the model is told why.
+  A tool that fails temporarily is retried, any other failure comes back as text starting with `ERROR`
+  so the model can adapt. Today's date is in the system prompt. Every step goes to the trace store.
+
 Conventions the rest of the code relies on: a `tool_call` step stores JSON with `name` and
 `arguments`, and a tool that fails returns text starting with `ERROR`.
 
@@ -33,6 +39,27 @@ Conventions the rest of the code relies on: a `tool_call` step stores JSON with 
 PYTHONPATH=src python scripts/demo_trace.py demo.db     # writes a made-up session
 PYTHONPATH=src python scripts/view.py demo.db           # writes session.html, open it in a browser
 ```
+
+## Watch one agent run
+
+Before real web tools exist, `scripts/demo_agent.py` runs the loop with invented pages:
+
+```bash
+PYTHONPATH=src python scripts/demo_agent.py            # uses qwen3:8b through Ollama
+PYTHONPATH=src python scripts/view.py briefs.db        # open the newest session
+```
+
+## Planned
+
+| Step | What |
+|---|---|
+| 4b | Real web tools and a startup check that the model and search work |
+| 5 | Lead agent and sub-agents in parallel; the companies are entered by the user |
+| 6 | Memory: `plan.md`, a checklist of facts per company, checkpoints in SQLite |
+| 7 | Citation checker: a claim passes only if its quote is found in the fetched page |
+| 8 | Eval: one agent against lead plus sub-agents, same token budget |
+| 9 | Session page served on localhost, switching between lead and sub-agents |
+| 10 | README with every step in detail and the full flow diagram |
 
 ## Ideas not built yet
 
